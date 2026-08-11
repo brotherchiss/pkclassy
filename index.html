@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kontrol & Monitoring LAB PK</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Paho MQTT Library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js" type="text/javascript"></script>
+</head>
+<body class="bg-slate-900 text-white min-h-screen p-4 md:p-8">
+
+    <div class="max-w-4xl mx-auto space-y-6">
+        <!-- Header -->
+        <header class="bg-slate-800 p-6 rounded-2xl shadow-lg border border-slate-700 flex flex-col md:flex-row justify-between items-center gap-4">
+            <div>
+                <h1 class="text-2xl font-bold text-sky-400">LAB PK - MQTT Control Center</h1>
+                <p class="text-slate-400 text-sm">PLC M221 Gateway Control System</p>
+            </div>
+            <div class="flex items-center gap-3">
+                <span id="status-badge" class="px-3 py-1 text-xs font-semibold rounded-full bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">
+                    Connecting...
+                </span>
+            </div>
+        </header>
+
+        <!-- Panel Kontrol Utama -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+
+            <!-- Card Template Function akan me-render item di sini -->
+            <div id="controls-container" class="contents"></div>
+
+        </div>
+    </div>
+
+    <script>
+        // Config MQTT HiveMQ WebSocket
+        const MQTT_HOST = "broker.hivemq.com";
+        const MQTT_PORT = 8000; // WebSocket Port
+        const CLIENT_ID = "web_control_" + Math.random().toString(16).substr(2, 8);
+
+        // Daftar Perangkat, Topik, & Alamat Modbus
+        const devices = [
+            { id: "kedra", name: "KEDRA", ctrlTopic: "labpk/m221/kedraswitch", statTopic: "labpk/m221/kedralamp" },
+            { id: "tldepan", name: "TL DEPAN", ctrlTopic: "labpk/m221/tldepan", statTopic: "labpk/m221/tldepanlamp" },
+            { id: "ldepan", name: "LAMPU DEPAN", ctrlTopic: "labpk/m221/ldepan", statTopic: "labpk/m221/ldepanlamp" },
+            { id: "lkanan", name: "LAMPU KANAN", ctrlTopic: "labpk/m221/lkanan", statTopic: "labpk/m221/lkananlamp" },
+            { id: "lkiri", name: "LAMPU KIRI", ctrlTopic: "labpk/m221/lkiri", statTopic: "labpk/m221/lkirilamp" },
+            { id: "tlbelakang", name: "TL BELAKANG", ctrlTopic: "labpk/m221/tlbelakang", statTopic: "labpk/m221/tlbelakanglamp" },
+            { id: "lbelakang", name: "LAMPU BELAKANG", ctrlTopic: "labpk/m221/lbelakang", statTopic: "labpk/m221/lbelakanglamp" },
+            { id: "stopkontak", name: "STOP KONTAK", ctrlTopic: "labpk/m221/stopkontak", statTopic: "labpk/m221/stopkontaklamp" },
+            { id: "ac1", name: "AC 1", ctrlTopic: "labpk/m221/ac1", statTopic: "labpk/m221/ac1lamp" },
+            { id: "ac2", name: "AC 2", ctrlTopic: "labpk/m221/ac2", statTopic: "labpk/m221/ac2lamp" }
+        ];
+
+        // Inisialisasi UI
+        const container = document.getElementById("controls-container");
+        devices.forEach(dev => {
+            container.innerHTML += `
+                <div class="bg-slate-800 p-5 rounded-xl border border-slate-700/60 shadow-md flex justify-between items-center">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span id="led-${dev.id}" class="w-3 h-3 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)] transition-all duration-300"></span>
+                            <h3 class="font-bold text-slate-200">${dev.name}</h3>
+                        </div>
+                        <p id="state-text-${dev.id}" class="text-xs text-slate-400 mt-1">Status: OFF</p>
+                    </div>
+                    <div class="flex gap-2">
+                        <button onclick="sendControl('${dev.ctrlTopic}', 'true')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-xs font-semibold rounded-lg transition-all">ON</button>
+                        <button onclick="sendControl('${dev.ctrlTopic}', 'false')" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 active:scale-95 text-xs font-semibold rounded-lg transition-all">OFF</button>
+                    </div>
+                </div>
+            `;
+        });
+
+        // MQTT Client Setup
+        const client = new Paho.MQTT.Client(MQTT_HOST, Number(MQTT_PORT), CLIENT_ID);
+
+        client.onConnectionLost = (response) => {
+            const badge = document.getElementById("status-badge");
+            badge.className = "px-3 py-1 text-xs font-semibold rounded-full bg-red-500/20 text-red-400 border border-red-500/30";
+            badge.innerText = "Disconnected";
+            setTimeout(connectMQTT, 3000);
+        };
+
+        client.onMessageArrived = (message) => {
+            const topic = message.destinationName;
+            let payload = message.payloadString;
+
+            devices.forEach(dev => {
+                if (dev.statTopic === topic) {
+                    try {
+                        // Node-RED mengirimkan array boolean, e.g. [true, false]
+                        const data = JSON.parse(payload);
+                        const isON = Array.isArray(data) ? data[0] : (payload === "true" || payload === "1");
+                        
+                        updateUIState(dev.id, isON);
+                    } catch (e) {
+                        console.error("Gagal parse payload:", payload);
+                    }
+                }
+            });
+        };
+
+        function updateUIState(id, isON) {
+            const led = document.getElementById(`led-${id}`);
+            const stateText = document.getElementById(`state-text-${id}`);
+            
+            if (isON) {
+                led.className = "w-3 h-3 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.9)] transition-all duration-300";
+                stateText.innerText = "Status: ON";
+                stateText.className = "text-xs text-emerald-400 font-medium mt-1";
+            } else {
+                led.className = "w-3 h-3 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)] transition-all duration-300";
+                stateText.innerText = "Status: OFF";
+                stateText.className = "text-xs text-slate-400 mt-1";
+            }
+        }
+
+        function sendControl(topic, payload) {
+            if (client.isConnected()) {
+                const message = new Paho.MQTT.Message(payload);
+                message.destinationName = topic;
+                client.send(message);
+            } else {
+                alert("Tidak terhubung ke MQTT Broker!");
+            }
+        }
+
+        function connectMQTT() {
+            client.connect({
+                onSuccess: () => {
+                    const badge = document.getElementById("status-badge");
+                    badge.className = "px-3 py-1 text-xs font-semibold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30";
+                    badge.innerText = "Connected";
+
+                    // Subscribe ke semua topik status
+                    devices.forEach(dev => {
+                        client.subscribe(dev.statTopic);
+                    });
+                },
+                onFailure: (err) => {
+                    console.error("MQTT Connect Error:", err);
+                    setTimeout(connectMQTT, 3000);
+                }
+            });
+        }
+
+        // Jalankan koneksi saat halaman dibuka
+        connectMQTT();
+    </script>
+</body>
+</html>
